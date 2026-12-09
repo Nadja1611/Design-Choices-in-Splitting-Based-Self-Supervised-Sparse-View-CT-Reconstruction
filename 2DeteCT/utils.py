@@ -22,7 +22,7 @@ import numpy as np
 from tomosipo.torch_support import (
     to_autograd,
 )
-from models import *
+from models_2detect import *
 from torch.optim import lr_scheduler
 from torch.utils.data import TensorDataset, DataLoader
 from itertools import combinations
@@ -98,27 +98,18 @@ def get_default_geometry():
 '>>-------------------------------------------------------------------------<<'
 ' Define helper functions'
 '>>-------------------------------------------------------------------------<<'
-def shift_img(img, num):
-        # Pre-allocating an empty array is the fasted way to shift data. See:
-        # https://stackoverflow.com/questions/30399534/shift-elements-in-a-numpy-array
-    result = np.empty_like(img)
-    result[:,:-num] = img[:,num:]
-    result[:,-num:] = img[:,-1, None]
-        
-    return result
 
 
-def sobolev_norm(f, g):
-    l2 = torch.nn.functional.mse_loss(f, g)
-    im_size = f.shape[-2]
-    ### f and g have shape (batch size, 1, N_s, N_theta)
-    derivatives_s1 = torch.gradient(f, axis=2)[0]
-    derivatives_s2 = torch.gradient(g, axis=2)[0]
-    l2_grad = torch.nn.functional.mse_loss(derivatives_s1, derivatives_s2)
-    # print("gradient term is: " + str(l2_grad))
-    # print("l2 term is: " + str(l2))
-    sobolev = (l2**2 + l2_grad**2) / im_size**2
-    return sobolev
+
+##### poisson noise
+
+
+
+
+
+
+##### create gaussian noise sinograms
+
 
 def sobolev_norm_fourier(f, g, s = 1, a = 1):
     ### f and g have shape (batch size, 1, N_s, N_theta)
@@ -223,8 +214,11 @@ def load_sinograms_to_tensor(folder_path, nr_angles, downsampling_factor=1):
         # Load the raw sinogram numpy array
         arr = np.load(file_path).astype(np.float32)
         # --- Flat & Dark Correction ---
-        dark_path = os.path.join(folder_path, f"dark_slice_{slice_idx:05d}.npy")
-        flat_path = os.path.join(folder_path, f"flat_slice_{slice_idx:05d}.npy")
+        # Preserve the exact numeric suffix of the sinogram filename.
+        # Works for both old names (00229) and new names (229).
+        slice_suffix = file_name.removeprefix("sinogram_slice_")
+        dark_path = os.path.join(folder_path, f"dark_slice_{slice_suffix}")
+        flat_path = os.path.join(folder_path, f"flat_slice_{slice_suffix}")
         
         if os.path.exists(dark_path) and os.path.exists(flat_path):
 
@@ -241,23 +235,27 @@ def load_sinograms_to_tensor(folder_path, nr_angles, downsampling_factor=1):
             denominator = np.where(denominator <= 0, 1e-6, denominator)
             arr = (arr - dark) / denominator
         else:
-            print(f"Warning: Missing dark or flat file for slice {slice_idx}. Skipping correction for this slice.")
+            raise FileNotFoundError(
+                f"Missing Dark/Flat correction for slice {slice_idx}: "
+                f"expected {dark_path} and {flat_path}. "
+                "Refusing to process an uncorrected sinogram."
+            )
         # ------------------------------
 
         # Select only the second half of raw rows, which corresponds to the valid 0..pi view range.
         #arr = arr[arr.shape[0] // 2 :]
 
-        #step = arr.shape[0] // nr_angles
-        #arr = arr[::step][:nr_angles]
-        #arr = resize(arr, (nr_angles, arr.shape[-1]))
-        #arr = np.moveaxis(arr, -2, -1)
+        step = arr.shape[0] // nr_angles
+        arr = arr[::step][:nr_angles]
+        arr = resize(arr, (nr_angles, arr.shape[-1]))
+        arr = np.moveaxis(arr, -2, -1)
 
 
-        inter = arr.shape[0]//nr_angles
-        #arr = arr[arr.shape[0]//2:]
-        arr = arr[::inter]
-        arr = resize(arr, (nr_angles, 956))
-        arr = np.moveaxis(arr,-2,-1)
+        #inter = arr.shape[0]//nr_angles
+        ##arr = arr[arr.shape[0]//2:]
+        #arr = arr[::inter]
+        #arr = resize(arr, (nr_angles, 956))
+        #arr = np.moveaxis(arr,-2,-1)
    
         # Convert to PyTorch tensor without duplicating memory
         # Note: Added a tiny clip inside the log to keep it safe from 0 or negative values after correction
@@ -270,67 +268,8 @@ def load_sinograms_to_tensor(folder_path, nr_angles, downsampling_factor=1):
     print(f"Successfully created sinogram tensor with shape: {stacked_tensor.shape}")
     return stacked_tensor
 
-def fill_zero_columns(tensor, zeros_in='odd', fill_edges=False):
-    """
-    Fill zero columns with the mean of their neighbors.
-
-    Args:
-        tensor (torch.Tensor): Input tensor of shape (..., H, W)
-        zeros_in (str): 'odd' if zeros are in odd columns (1,3,5,...),
-                        'even' if zeros are in even columns (0,2,4,...)
-        fill_edges (bool): If True, fills edge zero columns by copying nearest neighbor.
-        
-    Returns:
-        torch.Tensor: Tensor with zero columns filled.
-    """
-    x = tensor.clone()
-    
-    if zeros_in == 'odd':
-        cols = torch.arange(1, x.shape[-1], 2)
-    elif zeros_in == 'even':
-        cols = torch.arange(0, x.shape[-1], 2)
-    else:
-        raise ValueError("zeros_in must be 'odd' or 'even'")
-    
-    # columns with both neighbors available
-    cols_valid = cols[(cols > 0) & (cols < x.shape[-1] - 1)]
-    left = x[..., cols_valid - 1]
-    right = x[..., cols_valid + 1]
-    x[..., cols_valid] = (left + right) / 2
-
-    if fill_edges:
-        # first zero column if it's at index 0
-        if 0 in cols:
-            x[..., 0] = x[..., 1]
-        # last zero column if it's at last index
-        if (x.shape[-1] - 1) in cols:
-            x[..., -1] = x[..., -2]
-
-    return x
 
 # %% function for reading in our walnut data
-def get_images(path, amount_of_images="all", scale_number=1):
-    all_images = []
-    all_image_names = os.listdir(path)
-    if amount_of_images == "all":
-        for name in all_image_names:
-            temp_image = cv.imread(path + "/" + name, cv.IMREAD_UNCHANGED)
-            image = temp_image[90:410, 90:410]
-            image = image[0:320:scale_number, 0:320:scale_number]
-            image = image / 0.07584485627272729
-            all_images.append(image)
-    else:
-        temp_indexing = np.random.permutation(len(all_image_names))[:amount_of_images]
-
-        images_to_take = [all_image_names[i] for i in temp_indexing]
-        for name in images_to_take:
-            temp_image = cv.imread(path + "/" + name, cv.IMREAD_UNCHANGED)
-            image = temp_image[90:410, 90:410]
-            image = image[0:320:scale_number, 0:320:scale_number]
-            image = image / 0.07584485627272729
-            all_images.append(image)
-
-    return np.array(all_images, dtype="float16")
 
 
 
@@ -354,41 +293,9 @@ def apply_mask(image, mask):
         #print(image.shape, mask.shape, flush = True)
     return image * np.expand_dims(mask, axis=0)  # broadcast mask to channels
 
-def rescale_images(images, device, target_size):
-    # rescales the images and normalizes them  
-   # Images = np.zeros(((images.shape)[0], 442, 442))
-   # Images[:,40:-40, 40:-40] = images
-    # Example: size after padding = 442x442
-    h, w = 362, 362
-    radius = (362 // 2) - 1  # 221
-    mask = create_circular_mask(h, w, radius)
-
-    # Convert to torch tensor if needed
-    mask_tensor = torch.from_numpy(mask)
-    Images = apply_mask(images, mask_tensor)    
-    Images = resize(Images, target_size)
-
-
-    Images = torch.from_numpy(Images).float().to(device)
-    for i in range(Images.shape[0]):
-        Images[i] = Images[i] - torch.min(Images[i])
-        Images[i] = Images[i] / torch.max(Images[i] + 1e-10)
-    return Images
 
 
 
-def _to_lpips_range_and_rgb(x):
-    """
-    x: [B,1,H,W] or [B,H,W] in [0,1] (or any float range; we'll clamp)
-    returns: [B,3,H,W] in [-1,1]
-    """
-    if x.ndim == 3:
-        x = x.unsqueeze(1)  # [B,1,H,W]
-    x = x.float()
-    x = torch.clamp(x, 0.0, 1.0)
-    x = x.repeat(1, 3, 1, 1)      # grayscale -> 3ch
-    x = x * 2.0 - 1.0             # [0,1] -> [-1,1]
-    return x
 
 @torch.no_grad()
 def compute_lpips(lpips_fn, recos, gts, device, chunk_size=1):
@@ -442,119 +349,35 @@ def compute_lpips(lpips_fn, recos, gts, device, chunk_size=1):
     return total_lpips / total_count
 
 
-def augment_image(image, num_augmentations=8):
-    augmentation_transforms = transforms.Compose(
-        [
-            transforms.RandomHorizontalFlip(),
-            transforms.RandomVerticalFlip(),
-            transforms.RandomRotation(30),
-            transforms.RandomResizedCrop(956, scale=(0.8, 1.0)),
-            # transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.1)
-        ]
-    )
-
-    augmented_images = []
-    for _ in range(num_augmentations):
-        augmented_image = augmentation_transforms(image)
-        augmented_images.append(augmented_image)
-
-    return augmented_images
 
 
 
 
 
 
-def compute_validation_metrics_inference(full_recos, Ims):
+
+
+
+
+
+
+
+
+
+
+
+def compute_validation_metrics(full_recos, Ims, global_factor=1.0):
     
     full_recos_np = full_recos[:, 0].detach().cpu().numpy().astype(np.float32)
     Ims_np = Ims.detach().cpu().numpy().astype(np.float32)
     
     ssim_values, psnr_values, mse_values = [], [], []
     for i in range(len(full_recos_np)):
-        data_range = Ims_np[i].max() - Ims_np[i].min()
-        ssim_values.append(structural_similarity(Ims_np[i], full_recos_np[i], data_range=data_range))
-        psnr_values.append(peak_signal_noise_ratio(Ims_np[i], full_recos_np[i], data_range=data_range))
-        mse_values.append(np.mean((Ims_np[i] - full_recos_np[i]) ** 2))  # MSE computation
-
-    return ssim_values, psnr_values, mse_values
-
-def compute_validation_metrics_halfs(even, odd):
-    
-    even_recos = even[:, 0].detach().cpu().numpy().astype(np.float32)
-    odd_recos = odd[:, 0].detach().cpu().numpy().astype(np.float32)
-    
-    psnr_values = []
-    for i in range(len(even_recos)):
-        data_range = even_recos[i].max() - odd_recos[i].min()
-        psnr_values.append(peak_signal_noise_ratio(even_recos[i], odd_recos[i], data_range=data_range))
-
-    mean_psnr = np.mean(psnr_values)
-    
-    return mean_psnr
-
-
-
-
-
-def compute_validation_metrics_S2I_halfs(tensor):
-    """
-    Compute PSNR across all possible pairs of channels in the tensor.
-    
-    Args:
-        tensor: Tensor of shape [batch, channels, ...]
-        
-    Returns:
-        mean_psnr: float, mean PSNR across all channel pairs and batches
-    """
-    tensor = tensor.detach().cpu().numpy().astype(np.float32)
-    num_channels = tensor.shape[1]
-    psnr_values = []
-
-    # Generate all unique channel pairs
-    channel_pairs = list(itertools.combinations(range(num_channels), 2))
-
-    for i in range(tensor.shape[0]):  # iterate over batch
-        for ch1, ch2 in channel_pairs:
-            data_range = tensor[i, ch1].max() - tensor[i, ch2].min()
-            psnr_values.append(
-                peak_signal_noise_ratio(tensor[i, ch1], tensor[i, ch2], data_range=data_range)
-            )
-
-    mean_psnr = np.mean(psnr_values)
-    return mean_psnr
-
-
-
-
-
-def compute_validation_metrics(full_recos, Ims, find_constant = False):
-    
-    full_recos_np = full_recos[:, 0].detach().cpu().numpy().astype(np.float32)
-    Ims_np = Ims.detach().cpu().numpy().astype(np.float32)
-    
-    ssim_values, psnr_values, mse_values = [], [], []
-    for i in range(len(full_recos_np)):
-        data_range = Ims_np[i].max() - Ims_np[i].min()
-        ssim_values.append(structural_similarity(Ims_np[i], full_recos_np[i], data_range=data_range))
-        if find_constant == True: 
-            factors = np.linspace(0.3,2.5,50)
-            psnr_value_curr = 0.0
-            for j in range(len(factors)):
-                psnr_value = peak_signal_noise_ratio(Ims_np[i], factors[j]*full_recos_np[i], data_range=data_range)
-                mse_value = np.mean((Ims_np[i] - full_recos_np[i][i]) ** 2)
-                if psnr_value.mean()>psnr_value_curr:
-                    psnr_value_curr = psnr_value
-                    mse_value_curr = mse_value
-                    if i == 5:
-                        print(j)
-                        print(factors[j])
-            psnr_values.append(psnr_value_curr)
-            mse_values.append(mse_value_curr)
-
-        else:
-            psnr_values.append(peak_signal_noise_ratio(Ims_np[i], full_recos_np[i], data_range=data_range))
-            mse_values.append(np.mean((Ims_np[i] - full_recos_np[i]) ** 2))  # MSE computation
+        reconstruction = global_factor * full_recos_np[i]
+        data_range = max(float(np.ptp(Ims_np[i])), 1e-8)
+        ssim_values.append(structural_similarity(Ims_np[i], reconstruction, data_range=data_range))
+        psnr_values.append(peak_signal_noise_ratio(Ims_np[i], reconstruction, data_range=data_range))
+        mse_values.append(np.mean((Ims_np[i] - reconstruction) ** 2))
 
     mean_ssim = np.mean(ssim_values)    
     mean_psnr = np.mean(psnr_values)
@@ -562,19 +385,85 @@ def compute_validation_metrics(full_recos, Ims, find_constant = False):
     
     return mean_ssim, mean_psnr, mean_mse
 
-def compute_validation_metrics_halfs(even, odd):
-    
-    even_recos = even[:, 0].detach().cpu().numpy().astype(np.float32)
-    odd_recos = odd[:, 0].detach().cpu().numpy().astype(np.float32)
-    
-    psnr_values = []
-    for i in range(len(even_recos)):
-        data_range = even_recos[i].max() - odd_recos[i].min()
-        psnr_values.append(peak_signal_noise_ratio(even_recos[i], odd_recos[i], data_range=data_range))
 
-    mean_psnr = np.mean(psnr_values)
-    
-    return mean_psnr
+
+
+def normalize_sinograms_by_fdk(sinograms, reconstruction_model):
+    """Normalize using only the measured sinogram, never Mode2."""
+    result = []
+    for i in range(len(sinograms)):
+        sample = sinograms[i:i + 1].detach().cpu()
+        with torch.no_grad():
+            reco = reconstruction_model.fdk_tomosipo(sample)
+        scale = torch.clamp(reco.detach().amax(), min=1e-8)
+        result.append(sample / scale)
+    return torch.cat(result, dim=0)
+
+
+def heldout_self_supervised_loss(dataloader, model, loss_variant, s, a):
+    """Same masked projection-space objective as training, with no Mode2 target."""
+    old_random = model.random
+    old_grid = model.grid_size
+    model.random = False
+    model.grid_size = old_grid[0] if isinstance(old_grid, (list, tuple)) else old_grid
+    model.net_denoising.eval()
+    losses = []
+    try:
+        with torch.no_grad():
+            for iteration, (sinos, _) in enumerate(dataloader):
+                recos, source_sino, mask = model.prepare_batch(sinos, iteration)
+                _, output_sino = model.forward(recos.to(model.device), source_sino)
+                mask = mask.float().to(model.device)
+                mask = mask.unsqueeze(1).expand(output_sino.shape[0], -1, -1, -1)
+                prediction = output_sino.float() * mask
+                target = source_sino.float().to(model.device) * mask
+                if loss_variant == 'Sobolev_data':
+                    score = sobolev_norm_fourier(prediction, target, s=s, a=a)
+                else:
+                    score = F.mse_loss(prediction, target)
+                losses.append(float(score.item()))
+    finally:
+        model.random = old_random
+        model.grid_size = old_grid
+        model.net_denoising.train()
+    return float(np.mean(losses))
+
+
+def yunker_subreconstruction_scores(dataloader, model, max_partitions=4):
+    """Four pairwise scores on held-out predicted sub-reconstructions."""
+    old_random, old_grid = model.random, model.grid_size
+    grid = old_grid[0] if isinstance(old_grid, (list, tuple)) else old_grid
+    model.random, model.grid_size = False, grid
+    was_training = model.net_denoising.training
+    model.net_denoising.eval()
+    observations = {k: [] for k in ('absolute_error', 'squared_error', 'ssim', 'psnr')}
+    try:
+        with torch.no_grad():
+            for sinos, _ in dataloader:
+                # Evaluate one image at a time instead of retaining all
+                # sub-reconstruction predictions for the entire batch.
+                for one_sino in sinos.split(1, dim=0):
+                    predictions = []
+                    for phase in range(min(grid * grid, max_partitions)):
+                        recos, _, _ = model.prepare_batch(one_sino, phase)
+                        x = recos.float().to(model.device)
+                        prediction = model.net_denoising(x)[0, 0].detach().cpu().numpy()
+                        predictions.append(prediction)
+                        del recos, x
+                    for i, j in combinations(range(len(predictions)), 2):
+                        p, q = predictions[i], predictions[j]
+                        delta = p - q
+                        observations['absolute_error'].append(float(np.mean(np.abs(delta))))
+                        observations['squared_error'].append(float(np.mean(delta ** 2)))
+                        data_range = max(float(max(np.ptp(p), np.ptp(q))), 1e-8)
+                        observations['ssim'].append(float(structural_similarity(p, q, data_range=data_range)))
+                        observations['psnr'].append(float(peak_signal_noise_ratio(p, q, data_range=data_range)))
+                    del predictions
+    finally:
+        model.random, model.grid_size = old_random, old_grid
+        model.net_denoising.train(was_training)
+    return {k: float(np.mean(v)) if v else float('nan') for k, v in observations.items()}
+
 
 
 
@@ -970,9 +859,23 @@ class Sparse2Inverse_p2p:
                     )
                     choices = choices[~torch.isin(choices, forbidden)]
 
+                # Look ahead when the next (last) block has a single angle.
+                # E.g. 100 angles / G=9: the last block is [99]. Choosing
+                # angle 98 in the penultimate block would make [99] invalid.
+                # Exclude that choice now, while alternatives are available.
+                next_start = end
+                next_end = min(end + G, number_of_angles)
+                if next_end - next_start == 1:
+                    choices = choices[(choices < next_start - 1) |
+                                      (choices > next_start + 1)]
+
                 # safety check
                 if len(choices) == 0:
-                    raise RuntimeError("No valid angles left after neighbor exclusion")
+                    raise RuntimeError(
+                        f'No valid angles in block {b} [{start}, {end}) '
+                        f'after neighbor/look-ahead exclusion; '
+                        f'previous choice={prev_choice}, angles={number_of_angles}, G={G}'
+                    )
                 # safe CPU generator usage
                 idx = torch.randint(len(choices), (1,), generator=gen)  # CPU
                 choice = choices[idx.to(choices.device)]                # convert
