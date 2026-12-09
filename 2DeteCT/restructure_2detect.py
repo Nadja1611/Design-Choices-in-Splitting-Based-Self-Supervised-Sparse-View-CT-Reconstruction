@@ -47,12 +47,12 @@ for item in os.listdir(base_dir):
             print(f"Warning: {original_name} missing in {item}/mode1")
 
     # --- Process Mode 3 (Reconstruction) ---
-    recon_source = os.path.join(item_path, "mode3", "reconstruction.npy")
+    recon_source = os.path.join(item_path, "mode2", "reconstruction.npy")
     if os.path.exists(recon_source):
         new_recon_name = f"reconstruction_slice_{slice_num}.npy"
         shutil.copy2(recon_source, os.path.join(output_reconstructions, new_recon_name))
     else:
-        print(f"Warning: reconstruction.npy missing in {item}/mode3")
+        print(f"Warning: reconstruction.npy missing in {item}/mode2")
 
 print("\nTask complete! Your folders are ready:")
 print(f"-> Sinograms, Darks & Flats: {output_sinograms}")
