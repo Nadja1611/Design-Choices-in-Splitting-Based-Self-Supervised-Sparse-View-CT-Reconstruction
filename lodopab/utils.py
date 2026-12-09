@@ -102,16 +102,17 @@ def create_noisy_sinograms_poisson(
         proj_noisy = apply_poisson_noise(sino, photon_count)
 
     else:
-        B, H, A = sino.shape
+
+        B, H, A = sino.shape 	# [B, angles, detectors]
 
         # --- white Gaussian noise with user strength ---
         sigma = gaussian_noise_std * torch.mean(sino)
         noise = torch.randn_like(sino) * sigma
 
-        # reshape to conv2d format [B,1,A,H]
+        # Reshape to [B, 1, detectors, angles]
         noise_2d = noise.permute(0, 2, 1).unsqueeze(1)
 
-        # --- fixed vertical Gaussian kernel ---
+       # --- Gaussian kernel along the detector direction ---
         x = torch.arange(kernel_size, device=sino.device) - kernel_size // 2
         kernel = torch.exp(-(x**2) / (2 * sigma_blur**2))
         kernel = kernel / kernel.sum()
@@ -130,7 +131,7 @@ def create_noisy_sinograms_poisson(
             conv.weight.copy_(weight)
         conv.requires_grad_(False)
 
-        # --- correlate noise vertically ---
+        # --- Correlate noise along the detector direction ---
         noise_corr = conv(noise_2d)
 
         # back to [B,H,A]
