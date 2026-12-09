@@ -37,6 +37,9 @@ from skimage.metrics import structural_similarity, peak_signal_noise_ratio
 from utils import * 
 from torch.utils.tensorboard import SummaryWriter
 from utils_lodopab import get_images_from_pt
+from checkpoint_metrics import heldout_self_supervised_loss, yunker_subreconstruction_scores
+import json
+import csv
 
 
 
@@ -51,6 +54,7 @@ parser.add_argument(
     help="which loss variant should be used? Options are MSE_data, MSE_image, Sobolev_data",
     default="Sobolev_data",
 )
+
 parser.add_argument(
     "-a",
     "--a",
@@ -65,6 +69,9 @@ parser.add_argument(
     help="parameter s in sobolev norm",
     default=1.,
 )
+
+
+
 parser.add_argument(
     "-gaussian_noise_std",
     "--gaussian_noise_std",
@@ -79,6 +86,7 @@ parser.add_argument(
     help="number of prosqueuejection angles sinogram",
     default=16,
 )
+
 parser.add_argument(
     "-lr",
     "--learning_rate",
@@ -94,41 +102,56 @@ parser.add_argument(
     default="/home/nadja/Noisier2Inverse_Github/Sparse2Inverse/logs",
 )
 parser.add_argument(
+    "-s_interpolation",
+    "--s_interpolation",
+    type=str,
+    help="should the s interpolation be applied",
+    default="no",
+)
+parser.add_argument(
     "-noise_intensity",
     "--noise_intensity",
     type=float,
     help="The power of noise that is added to the data",
     default=2.,
 )
+
+
 parser.add_argument(
     "--correlated_noise",
     action="store_true",
     help="Enable correlated Poisson noise via 1D convolution along angle dimension"
 )
+
 parser.add_argument(
     "-method",
     "--method",
     type = str,
     help="choose splitting that should be used, S2I , P2P, S2I_ds are the options",
     default = "S2I")
+
+
 parser.add_argument(
     "-inference",
     "--inference",
     type = str,
     help="choose inference strategy",
     default = "S2I")
+
 parser.add_argument(
     "-device",
     "--device",
     type = str,
     help="choose the device which is used for training",
     default = "cuda:0")
+
 parser.add_argument(
     "-batch_size",
     "--batch_size",
     type = int,
     help="batch size used for training",
     default = 32)
+
 parser.add_argument(
     "-grid_size",
     "--grid_size",
@@ -137,28 +160,43 @@ parser.add_argument(
     help="grid size (either one number or multiple for random choice)",
     default=[3]
 )
+
+
 parser.add_argument(
     "-show_images",
     "--show_images",
     type = bool,
     help = "1 to show images and 0 to save them",
     default = False)
+
+
+
 parser.add_argument(
     "-i", "--fill_zeros",
     action="store_true",
     help="enable interpolation in angular direction"
 )
+
+
 parser.add_argument(
     "-r", "--random_mask",
     action="store_true",
     help="enable random masking"
 )
+
 parser.add_argument(
     "-number_training_imgs",
     "--number_training_imgs",
     type = int,
     help="number of images used for training",
     default = 1000)
+
+# Match 2DeteCT checkpoint selection without changing LoDoPaB training inputs.
+parser.add_argument('--eval_every', type=int, default=10)
+parser.add_argument('--supervised_eval_every', type=int, default=10)
+parser.add_argument('--save_every', type=int, default=100)
+parser.add_argument('--yunker_partitions', type=int, default=100)
+parser.add_argument('--yunker_start_epoch', type=int, default=1000)
 
 '>>-------------------------------------------------------------------------<<'
 ' Parse arguments and set random seed'
@@ -167,6 +205,14 @@ parser.add_argument(
 torch.manual_seed(0)
 
 args = parser.parse_args()
+if args.method not in ('P2P', 'S2I'):
+    raise ValueError('This checkpoint-matched LoDoPaB script supports P2P and S2I only; use run_doublesplit.py for DS')
+if args.eval_every <= 0 or args.supervised_eval_every <= 0:
+    raise ValueError('Evaluation intervals must be positive')
+if args.supervised_eval_every % args.eval_every:
+    raise ValueError('--supervised_eval_every must be a multiple of --eval_every')
+if args.yunker_partitions < 2:
+    raise ValueError('--yunker_partitions must be at least 2')
 
 number_angles = args.angles
 device = args.device
@@ -189,6 +235,8 @@ print(images.shape, flush = True)
 print(n_img)
 images_training = images[584:584+n_img]
 images_test = images[400:584]
+# Existing [400:584] is now validation, NOT the final test set.
+# Training samples and synthetic projection generation remain unchanged.
 
 print('NR of images ', images_training.shape, images_test.shape, flush = True)
 sinograms = torch.tensor(
@@ -200,8 +248,11 @@ sinograms_test = torch.tensor(
 '>>-------------------------------------------------------------------------<<'
 ' Adding noise to the projection data'
 '>>-------------------------------------------------------------------------<<'
+
+
 proj_noisy = sinograms
 proj_noisy_test = sinograms_test
+
 '>>-------------------------------------------------------------------------<<'
 ' Generating dataset'
 '>>-------------------------------------------------------------------------<<'
@@ -209,17 +260,26 @@ proj_noisy_test = sinograms_test
 dataset = torch.utils.data.TensorDataset(
     proj_noisy, images_training
 )
+
+
 dataset_test = torch.utils.data.TensorDataset(
     proj_noisy_test, images_test
 )
 Data_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
 Data_loader_test = DataLoader(dataset_test, batch_size=batch_size, shuffle=False)
+Data_loader_val = Data_loader_test
+
 
 '>>-------------------------------------------------------------------------<<'
 'Define training details and prepare output folders / tensorboard'
 '>>-------------------------------------------------------------------------<<'
 
-N_epochs = 6000
+if args.method in ('S2I', 'P2P'):
+    N_epochs = 10000
+else:
+    N_epochs = 10000
+
+
 
 learning_rate = args.learning_rate
 
@@ -254,14 +314,14 @@ else:
 
 
 # Define output path
-newpath = os.path.join("../weights/", experiment_name)
-weights_dir = os.path.join(f"../outputs/weights_paper_{args.noise_intensity}_s2i", experiment_name)
+newpath = os.path.join("../weights_revision/", experiment_name)
+weights_dir = os.path.join(f"../outputs_revision/weights_paper_{args.noise_intensity}_s2i_checkpointed", experiment_name)
 # Define TensorBoard log path
 if args.correlated_noise:
-    writer = SummaryWriter(log_dir=os.path.join(f"../tensorboards/tensorboard_correlated_noise_{args.angles}", experiment_name))
+    writer = SummaryWriter(log_dir=os.path.join(f"../tensorboards_revision/tensorboard_correlated_noise_{args.angles}", experiment_name))
 
 else:
-    writer = SummaryWriter(log_dir=os.path.join(f"../tensorboards/tensorboard_ii_{args.angles}_{args.noise_intensity}_random_{args.random_mask}", experiment_name))
+    writer = SummaryWriter(log_dir=os.path.join(f"../tensorboards_revision/tensorboard_ii_{args.angles}_{args.noise_intensity}_random_{args.random_mask}", experiment_name))
 
 if not os.path.exists(newpath):
     os.makedirs(newpath)
@@ -278,7 +338,8 @@ if args.method == 'S2I':
     N2I = Sparse2Inverse_p2p(random = args.random_mask, grid_size=args.grid_size, fill_zeros = args.fill_zeros)
 elif args.method == 'P2P':
     N2I = Proj2Proj(random = args.random_mask, grid_size=args.grid_size, fill_zeros = args.fill_zeros)
-
+else:
+    N2I = Sparse2Inverse_ds_p2p(random = args.random_mask, grid_size=args.grid_size, fill_zeros=args.fill_zeros)
 
 
 N2I_optimizer = optim.Adam(N2I.net_denoising.parameters(), lr=learning_rate)
@@ -310,6 +371,39 @@ scaler = torch.cuda.amp.GradScaler()
 
 old_psnr = 0.1
 old_ssim = 0.1
+
+best_selection_scores = {}
+selection_directions = {
+    'heldout_self_supervised_loss': 'min',
+    'yunker_absolute_error': 'min',
+    'yunker_squared_error': 'min',
+    'yunker_ssim': 'max',
+    'yunker_psnr': 'max',
+}
+
+
+def save_if_better(name, value, epoch):
+    """Use the 2DeteCT checkpoint names, metadata and TensorBoard tags."""
+    if not np.isfinite(value):
+        return
+    direction = selection_directions.get(name.removesuffix('_from1000'), 'max')
+    previous = best_selection_scores.get(name)
+    if previous is not None and not (value < previous if direction == 'min' else value > previous):
+        return
+    best_selection_scores[name] = float(value)
+    checkpoint = os.path.join(weights_dir, f'best_{name}.pth')
+    torch.save(N2I.net_denoising.state_dict(), checkpoint)
+    metadata = {'checkpoint': os.path.basename(checkpoint), 'epoch': epoch + 1,
+                'score': float(value), 'selection': direction}
+    if name.startswith('yunker_'):
+        metadata['metric'] = name.removeprefix('yunker_')
+    elif name.endswith('_supervised_ssim') or name.endswith('_supervised_psnr'):
+        # LoDoPaB is already intensity-normalized. No SEP calibration exists.
+        metadata['sep_network_factor'] = 1.0
+    with open(os.path.join(weights_dir, f'best_{name}.json'), 'w') as handle:
+        json.dump(metadata, handle, indent=2)
+    writer.add_scalar(f'CheckpointSelection/{name}', value, epoch)
+    print(f'Saved {checkpoint}: epoch={epoch}, score={value:.8g}', flush=True)
 
 '>>-------------------------------------------------------------------------<<'
 ' Training loop'
@@ -369,6 +463,10 @@ for epoch in range(N_epochs):
         
     l2_list.append(running_loss)
 
+    if args.save_every > 0 and (epoch + 1) % args.save_every == 0:
+        torch.save(N2I.net_denoising.state_dict(),
+                   os.path.join(weights_dir, f'checkpoint_epoch_{epoch + 1}.pth'))
+
 
 
     del recos, output_reco, output_sino, sinos, loss_mask
@@ -378,7 +476,7 @@ for epoch in range(N_epochs):
     ' Validation of the model'
     '**---------------------------------------------------------------------**'
    
-    if epoch % 5 == 0:
+    if epoch % args.eval_every == 0:
 
         full_recos_p2p, MSEs_p2p, Ims_p2p, Recos_p2p = validate_direct(Data_loader_test, N2I)
         full_recos_s2i, MSEs_s2i, Ims_s2i, Recos_s2i = validate_average(Data_loader_test, N2I)
@@ -389,11 +487,49 @@ for epoch in range(N_epochs):
     ' Compute validation metrics and solve the model weights'
     '**---------------------------------------------------------------------**'
     
-    if epoch % 10 == 0:
+    if epoch % args.eval_every == 0:
 
         mean_ssim_p2p, mean_psnr_p2p, mean_mse_p2p = compute_validation_metrics(full_recos_p2p, Ims_p2p)
         mean_ssim_s2i, mean_psnr_s2i, mean_mse_s2i = compute_validation_metrics(full_recos_s2i, Ims_s2i)
         mean_ssim_ii, mean_psnr_ii, mean_mse_ii = compute_validation_metrics(full_recos_ii, Ims_ii)
+
+        if epoch % args.supervised_eval_every == 0:
+            for variant, ss, ps, ms in (
+                ('P2P', mean_ssim_p2p, mean_psnr_p2p, mean_mse_p2p),
+                ('S2I', mean_ssim_s2i, mean_psnr_s2i, mean_mse_s2i),
+                ('II', mean_ssim_ii, mean_psnr_ii, mean_mse_ii),
+            ):
+                writer.add_scalar(f'SupervisedValidation/{variant}_SSIM', ss, epoch)
+                writer.add_scalar(f'SupervisedValidation/{variant}_PSNR', ps, epoch)
+                writer.add_scalar(f'SupervisedValidation/{variant}_MSE', ms, epoch)
+                save_if_better(f'{variant.lower()}_supervised_ssim', ss, epoch)
+                save_if_better(f'{variant.lower()}_supervised_psnr', ps, epoch)
+
+        heldout_loss = heldout_self_supervised_loss(
+            Data_loader_val, N2I, args.loss_variant, args.s, args.a)
+        save_if_better('heldout_self_supervised_loss', heldout_loss, epoch)
+        writer.add_scalar('Validation/HeldoutSelfSupervisedLoss', heldout_loss, epoch)
+        writer.add_scalar('Stopping/HeldoutLoss', heldout_loss, epoch)
+        writer.add_scalar('StoppingBest/HeldoutLoss',
+                          best_selection_scores['heldout_self_supervised_loss'], epoch)
+
+        yunker = yunker_subreconstruction_scores(
+            Data_loader_val, N2I, max_partitions=args.yunker_partitions)
+        for metric_name, score in yunker.items():
+            if args.method == 'P2P':
+                name = (f'yunker_{metric_name}' if epoch + 1 < 1000
+                        else f'yunker_{metric_name}_from1000')
+                save_if_better(name, score, epoch)
+            elif epoch + 1 >= args.yunker_start_epoch:
+                save_if_better(f'yunker_{metric_name}', score, epoch)
+            writer.add_scalar(f'Yunker/{metric_name}', score, epoch)
+            writer.add_scalar(f'Stopping/Yunker_{metric_name}', score, epoch)
+            if f'yunker_{metric_name}' in best_selection_scores:
+                writer.add_scalar(f'StoppingBest/Yunker_{metric_name}',
+                                  best_selection_scores[f'yunker_{metric_name}'], epoch)
+            if f'yunker_{metric_name}_from1000' in best_selection_scores:
+                writer.add_scalar(f'StoppingBest/Yunker_{metric_name}_from1000',
+                                  best_selection_scores[f'yunker_{metric_name}_from1000'], epoch)
 
 
         all_ssim_p2p.append(mean_ssim_p2p)
@@ -417,22 +553,6 @@ for epoch in range(N_epochs):
         max_ssim_ii = max(max_ssim_ii, mean_ssim_ii)
         max_psnr_ii = max(max_psnr_ii, mean_psnr_ii)
         
-        # -------- Save best models --------
-        if epoch > 1000 and mean_ssim_p2p > old_ssim_p2p:
-            old_ssim_p2p = mean_ssim_p2p
-            torch.save(N2I.net_denoising.state_dict(),
-                    os.path.join(weights_dir, f"p2p_best_ssim_{epoch}.pth"))
-
-        if epoch > 1000 and mean_ssim_s2i > old_ssim_s2i:
-            old_ssim_s2i = mean_ssim_s2i
-            torch.save(N2I.net_denoising.state_dict(),
-                    os.path.join(weights_dir, f"s2i_best_ssim_{epoch}.pth"))
-            
-        if epoch > 1000 and mean_ssim_ii > old_ssim_ii:
-            old_ssim_ii = mean_ssim_ii
-            torch.save(N2I.net_denoising.state_dict(),
-                    os.path.join(weights_dir, f"ii_best_ssim_{epoch}.pth"))    
-            
 
         # -------- LPIPS (lower is better) --------
         # full_recos_* is typically [B, K, H, W]; we compare channel 0 recon vs GT
@@ -445,22 +565,6 @@ for epoch in range(N_epochs):
         all_lpips_s2i.append(lpips_s2i)
         all_lpips_ii.append(lpips_ii)
 
-        # -------- Save best models --------
-        if epoch > 1000 and mean_psnr_p2p > old_psnr_p2p:
-            old_psnr_p2p = mean_psnr_p2p
-            torch.save(N2I.net_denoising.state_dict(),
-                    os.path.join(weights_dir, f"p2p_best_psnr_{epoch}.pth"))
-
-        if epoch > 1000 and mean_psnr_s2i > old_psnr_s2i:
-            old_psnr_s2i = mean_psnr_s2i
-            torch.save(N2I.net_denoising.state_dict(),
-                    os.path.join(weights_dir, f"s2i_best_psnr_{epoch}.pth"))
-            
-        if epoch > 1000 and mean_psnr_ii > old_psnr_ii:
-            old_psnr_ii = mean_psnr_ii
-            torch.save(N2I.net_denoising.state_dict(),
-                    os.path.join(weights_dir, f"ii_best_psnr_{epoch}.pth"))    
-                    
         fig, axes = plt.subplots(3, 3, figsize=(12, 8))
 
         for row, (Ims, full_recos, Recos, name) in enumerate([
@@ -528,5 +632,35 @@ for epoch in range(N_epochs):
         print(f"II → SSIM {mean_ssim_ii:.4f} | PSNR {mean_psnr_ii:.2f}", flush = True)
 
 writer.close()        
-# %%
 
+# Strictly independent final test: [0:400] was not used for training or
+# validation/checkpoint selection. Keep the same LoDoPaB image and sinogram
+# generation methods and the same intensity scale (no SEP factor).
+chosen_checkpoint = os.path.join(weights_dir, 'best_heldout_self_supervised_loss.pth')
+if os.path.isfile(chosen_checkpoint):
+    N2I.net_denoising.load_state_dict(
+        torch.load(chosen_checkpoint, map_location=N2I.device, weights_only=True))
+    N2I.net_denoising.eval()
+    images_final_test = images[:400]
+    sinograms_final_test = torch.tensor(create_noisy_sinograms_poisson(
+        images_final_test, number_angles, photon_count=args.noise_intensity,
+        correlated_noise=args.correlated_noise,
+        gaussian_noise_std=args.gaussian_noise_std))
+    Data_loader_final_test = DataLoader(
+        torch.utils.data.TensorDataset(sinograms_final_test, images_final_test),
+        batch_size=batch_size, shuffle=False)
+    final_rows = []
+    for label, validate_fn in (
+        ('P2P', validate_direct), ('S2I', validate_average),
+        ('II', validate_P_invariant),
+    ):
+        predictions, _, reference, _ = validate_fn(Data_loader_final_test, N2I)
+        ssim, psnr, mse = compute_validation_metrics(predictions, reference)
+        final_rows.append({'method': label, 'SSIM': ssim, 'PSNR': psnr,
+                           'MSE': mse, 'global_factor': 1.0})
+        print(f'FINAL TEST {label}: SSIM={ssim:.5f} PSNR={psnr:.4f} MSE={mse:.8g}', flush=True)
+    with open(os.path.join(weights_dir, 'final_test_metrics.csv'), 'w', newline='') as handle:
+        writer_csv = csv.DictWriter(handle, fieldnames=final_rows[0].keys())
+        writer_csv.writeheader()
+        writer_csv.writerows(final_rows)
+# %%
