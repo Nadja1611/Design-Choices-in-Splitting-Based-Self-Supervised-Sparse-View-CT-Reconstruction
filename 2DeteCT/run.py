@@ -317,10 +317,9 @@ else:
 'Define training details and prepare output folders / tensorboard'
 '>>-------------------------------------------------------------------------<<'
 
-if args.method == 'S2I' or 'P2P':
-    N_epochs = 6000
-else:
-    N_epochs = 10000
+
+N_epochs = 10000
+
 
 
 
