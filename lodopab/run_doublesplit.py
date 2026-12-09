@@ -78,7 +78,7 @@ parser.add_argument(
 parser.add_argument(
     "--correlated_noise",
     action="store_true",
-    help="Enable correlated Poisson noise via 1D convolution along angle dimension"
+    help="Apply additive Gaussian noise correlated along the detector direction."
 )
 parser.add_argument(
     "-angles",
