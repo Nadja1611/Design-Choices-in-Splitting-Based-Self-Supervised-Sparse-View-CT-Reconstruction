@@ -5,27 +5,55 @@ python  run.py -l 'MSE_data' -grid_size 3  --angles 100   --learning_rate 0.0001
 python  run_doublesplit.py -l 'MSE_data' -grid_size 3  --angles 100  --learning_rate 0.0001 -i --method 'S2I_ds' --batch_size 4 
 
 ### inference examples
-python inference.py \
-    -l MSE_data \
-    --grid_size 3 \
-    --angles 100 \
-    --learning_rate 0.0001 \
-    -i \
-    --method S2I \
+#!/usr/bin/env bash
+set -euo pipefail
 
-python inference.py \
-    -l MSE_data \
-    --grid_size 3 \
-    --angles 100 \
-    --learning_rate 0.0001 \
-    -i \
-    --method P2P \
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$script_dir/.." && pwd)"
+weights_base="$repo_root/outputs_revision/weights_all"
+out_base="$script_dir/predictions_rotation_heldout_sep"
+log_base="$script_dir/logs_rotation_heldout_sep"
+mkdir -p "$out_base" "$log_base"
+cd "$script_dir"
 
-python inference.py \
-    -l MSE_data \
-    --grid_size 3 \
+run_one() {
+  local method="$1" exp="$2"; shift 2
+  local w="$weights_base/$exp"
+  local o="$out_base/$exp"
+  [[ -d "$w" ]] || { echo "Missing weights: $w" >&2; return 1; }
+  [[ ! -e "$o" ]] || { echo "Output already exists: $o" >&2; return 1; }
+  echo "=================================================="
+  echo "RUN $exp | held-out checkpoint-specific SEP calibration"
+  echo "=================================================="
+  python -u "$script_dir/inference_rot_heldout_sep.py" \
+    --method "$method" \
     --angles 100 \
-    --learning_rate 0.0001 \
-    -i \
-    --method S2I_ds \
+    --mode mode1 \
+    --reference_mode mode2 \
+    --weights_dir "$w" \
+    --output_dir "$o" \
+    --test_start 950 \
+    --test_end 1000 \
+    --checkpoint best_heldout_self_supervised_loss.pth \
+    --rotation_degrees -3.8 \
+    "$@" \
+    2>&1 | tee "$log_base/$exp.log"
+}
+
+for method in P2P S2I S2I_ds; do
+  for mask in False True; do
+    for interp in False True; do
+      [[ "$method" == P2P && "$mask" == True ]] && continue
+      [[ "$method" == S2I_ds && "$mask" == True ]] && continue
+      [[ "$method" == S2I && "$mask" == True && "$interp" == False ]] && continue
+      exp="${method}_gridsize_[3]_loss_one_grad_step_MSE_data_lr_0.0001_angles_100_random_mask_${mask}_interpolate_${interp}_intensity_2.0"
+      flags=(--grid_size 3)
+      [[ "$mask" == True ]] && flags+=(--random_mask)
+      [[ "$interp" == True ]] && flags+=(--fill_zeros)
+      run_one "$method" "$exp" "${flags[@]}"
+    done
+  done
+done
+echo "All seven held-out evaluations completed."
+echo "Results: $out_base"
 
