@@ -1,0 +1,7 @@
+{
+  "checkpoint": "best_yunker_ssim.pth",
+  "epoch": 31,
+  "score": 0.9662607046135625,
+  "selection": "max",
+  "metric": "ssim"
+}

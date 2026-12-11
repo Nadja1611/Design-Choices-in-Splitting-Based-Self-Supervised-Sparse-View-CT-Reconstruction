@@ -1,0 +1,7 @@
+{
+  "checkpoint": "best_yunker_squared_error.pth",
+  "epoch": 1,
+  "score": 2.383893425446404e-06,
+  "selection": "min",
+  "metric": "squared_error"
+}

@@ -227,7 +227,7 @@ print('correlated noise ', args.correlated_noise, flush = True)
 '>>-------------------------------------------------------------------------<<'
 
 print('random and fill', args.random_mask, args.fill_zeros, flush = True)
-path = r"../gt_pt"
+path = r"../../gt_pt"
 images = get_images_from_pt(path, amount_of_images='all', scale_number=1)
 images = rescale_images(images, device, target_size = (np.shape(images)[0],336,336))
 print(images.shape, flush = True)

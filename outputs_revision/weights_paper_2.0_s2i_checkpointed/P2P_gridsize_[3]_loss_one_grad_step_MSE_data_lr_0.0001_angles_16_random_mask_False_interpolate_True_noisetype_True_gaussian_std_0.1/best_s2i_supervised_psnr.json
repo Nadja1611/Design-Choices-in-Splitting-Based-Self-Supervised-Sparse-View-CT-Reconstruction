@@ -1,0 +1,7 @@
+{
+  "checkpoint": "best_s2i_supervised_psnr.pth",
+  "epoch": 41,
+  "score": 22.476832670299665,
+  "selection": "max",
+  "sep_network_factor": 1.0
+}

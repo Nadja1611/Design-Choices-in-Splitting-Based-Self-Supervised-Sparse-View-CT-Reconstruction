@@ -1,0 +1,6 @@
+{
+  "checkpoint": "best_heldout_self_supervised_loss.pth",
+  "epoch": 41,
+  "score": 5.299781243006389,
+  "selection": "min"
+}

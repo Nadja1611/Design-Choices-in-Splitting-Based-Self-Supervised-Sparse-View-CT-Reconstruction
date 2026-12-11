@@ -1,0 +1,7 @@
+{
+  "checkpoint": "best_ii_supervised_ssim.pth",
+  "epoch": 11,
+  "score": 0.5726671819686289,
+  "selection": "max",
+  "sep_network_factor": 1.0
+}

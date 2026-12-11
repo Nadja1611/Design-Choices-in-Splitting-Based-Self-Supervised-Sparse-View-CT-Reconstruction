@@ -1,0 +1,7 @@
+{
+  "checkpoint": "best_p2p_supervised_psnr.pth",
+  "epoch": 11,
+  "score": 22.149238056789216,
+  "selection": "max",
+  "sep_network_factor": 1.0
+}
