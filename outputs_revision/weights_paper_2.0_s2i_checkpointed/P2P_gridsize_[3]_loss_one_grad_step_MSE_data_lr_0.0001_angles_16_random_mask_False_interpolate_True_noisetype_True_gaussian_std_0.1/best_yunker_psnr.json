@@ -1,7 +1,0 @@
-{
-  "checkpoint": "best_yunker_psnr.pth",
-  "epoch": 31,
-  "score": 32.32495620539972,
-  "selection": "max",
-  "metric": "psnr"
-}

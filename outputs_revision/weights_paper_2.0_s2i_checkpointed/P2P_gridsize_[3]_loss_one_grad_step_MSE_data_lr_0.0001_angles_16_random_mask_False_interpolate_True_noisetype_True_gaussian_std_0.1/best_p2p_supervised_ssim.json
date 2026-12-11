@@ -1,7 +1,0 @@
-{
-  "checkpoint": "best_p2p_supervised_ssim.pth",
-  "epoch": 11,
-  "score": 0.5578377636238132,
-  "selection": "max",
-  "sep_network_factor": 1.0
-}

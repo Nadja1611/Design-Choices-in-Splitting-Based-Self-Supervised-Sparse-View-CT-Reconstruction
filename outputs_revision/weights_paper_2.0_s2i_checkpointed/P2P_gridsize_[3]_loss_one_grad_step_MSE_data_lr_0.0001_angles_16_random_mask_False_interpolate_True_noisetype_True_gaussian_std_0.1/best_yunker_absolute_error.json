@@ -1,7 +1,0 @@
-{
-  "checkpoint": "best_yunker_absolute_error.pth",
-  "epoch": 1,
-  "score": 0.0010626368405957367,
-  "selection": "min",
-  "metric": "absolute_error"
-}
