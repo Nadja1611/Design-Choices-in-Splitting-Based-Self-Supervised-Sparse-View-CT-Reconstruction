@@ -4,7 +4,7 @@
 Run from the LoDoPaB source directory containing models.py, utils.py,
 utils_lodopab.py; by default ground truth is loaded from ../gt_pt.
 
-The revision training script uses [400:584] for validation/checkpoint selection,
+The training script uses [400:584] for validation/checkpoint selection,
 [584:584+n_train] for training, and [0:400] for independent final testing.
 
 Supported methods: P2P, S2I, S2I_ds (double-split).
