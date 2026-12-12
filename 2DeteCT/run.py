@@ -247,6 +247,7 @@ if args.use_2detect:
     # based stopping, calibration and evaluation. Self-supervised loss unchanged.
     rotated_images = torch.empty_like(images, dtype=torch.float32)
     for image_index in range(len(images)):
+        ###### correction of misrotation between mode 1 and mode 2
         rotated_images[image_index] = torch.from_numpy(
             rotate(images[image_index].detach().cpu().numpy(), -3.8,
                    reshape=False, order=1, mode='constant', cval=0).copy()
