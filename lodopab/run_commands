@@ -44,7 +44,7 @@ for method in P2P S2I S2I_ds; do
 
       echo "Running: $exp"
 
-      python inference_lodopab_revision.py \
+      python inference.py \
         --method "$method" \
         --angles 32 \
         --noise_intensity 6000.0 \
