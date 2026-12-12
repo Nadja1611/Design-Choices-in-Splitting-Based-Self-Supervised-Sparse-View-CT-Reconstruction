@@ -25,7 +25,7 @@ run_one() {
   echo "=================================================="
   echo "RUN $exp | held-out checkpoint-specific SEP calibration"
   echo "=================================================="
-  python -u "$script_dir/inference_rot_heldout_sep.py" \
+  python -u "$script_dir/inference.py" \
     --method "$method" \
     --angles 100 \
     --mode mode1 \
