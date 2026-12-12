@@ -46,7 +46,7 @@ for item in os.listdir(base_dir):
         else:
             print(f"Warning: {original_name} missing in {item}/mode1")
 
-    # --- Process Mode 3 (Reconstruction) ---
+    # --- Process Mode 2 (Reconstruction) ---
     recon_source = os.path.join(item_path, "mode2", "reconstruction.npy")
     if os.path.exists(recon_source):
         new_recon_name = f"reconstruction_slice_{slice_num}.npy"
