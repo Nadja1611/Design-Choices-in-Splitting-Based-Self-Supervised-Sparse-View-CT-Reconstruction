@@ -34,7 +34,7 @@ from scipy.ndimage import gaussian_filter, rotate
 from torchvision import transforms
 import gc
 from skimage.metrics import structural_similarity, peak_signal_noise_ratio
-from utils_2detect import *
+from utils import *
 from torch.utils.tensorboard import SummaryWriter
 
 
