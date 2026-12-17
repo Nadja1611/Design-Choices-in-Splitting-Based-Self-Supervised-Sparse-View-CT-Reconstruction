@@ -231,7 +231,7 @@ def main():
             print(f'SKIP existing {dst} (use --overwrite to recompute)', flush=True)
             continue
         old = original_calibration(folder, c)
-        module = 'utils_2detect_ds' if c['method'] == 'S2I_ds' else 'utils_2detect'
+        module = 'utils_2detect_ds' if c['method'] == 'S2I_ds' else 'utils'
         utils = importlib.import_module(module)
         if module not in cache:
             cache[module] = load_sep(a, utils)
