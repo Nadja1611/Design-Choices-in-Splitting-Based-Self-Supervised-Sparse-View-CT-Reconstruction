@@ -1,0 +1,6 @@
+[submodule "ct_experiment_utils"]
+	path = ct_experiment_utils
+	url = https://github.com/D1rk123/ct_experiment_utils.git
+[submodule "scintillatordecorrelator"]
+	path = scintillatordecorrelator
+	url = https://github.com/adriaangraas/scintillatordecorrelator.git
