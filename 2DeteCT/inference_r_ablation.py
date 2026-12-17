@@ -15,7 +15,7 @@ from matplotlib.colors import to_rgb
 import numpy as np
 import torch
 from scipy.ndimage import rotate
-import utils_2detect as base_utils
+import utils as base_utils
 from utils_r_ablation import Sparse2InverseRAblation, invariant_r_reconstruction, score_reconstruction
 
 

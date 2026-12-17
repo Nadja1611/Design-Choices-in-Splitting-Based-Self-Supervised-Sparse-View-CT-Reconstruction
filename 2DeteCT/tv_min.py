@@ -15,9 +15,9 @@ import torch
 from scipy.ndimage import rotate
 from ts_algorithms import fdk, tv_min2d
 from LION.CTtools.ct_utils import make_operator
-from utils_2detect import (get_default_geometry, load_sinograms_to_tensor,
+from utils import (get_default_geometry, load_sinograms_to_tensor,
     load_reconstructions_to_tensor, create_circular_mask)
-from inference_rot_heldout_sep import calculate_metrics
+from inference import calculate_metrics
 
 H = 956
 ROT = -3.8
