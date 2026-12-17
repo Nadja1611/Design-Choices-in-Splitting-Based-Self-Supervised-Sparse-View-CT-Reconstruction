@@ -27,7 +27,13 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--angles', type=int, default=32)
     p.add_argument('--noise_intensity', type=float, default=6000.)
-    p.add_argument('--tv_lambda', type=float, nargs='+', default=np.logspace(-6, 0, 13).tolist())
+    p.add_argument(
+        '--tv_lambda',
+        type=float,
+        nargs='+',
+        default=[1e-5, 1e-4, 5e-4, 1e-3, 2e-3,
+                5e-3, 1e-2, 2e-2, 5e-2, 1e-1]
+    )   
     p.add_argument('--tv_iterations', type=int, default=500)
     p.add_argument('--selection_metric', choices=['ssim','psnr','mse'], default='ssim')
     p.add_argument('--gt_dir', default='../gt_pt')
