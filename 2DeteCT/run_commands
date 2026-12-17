@@ -1,59 +1,113 @@
-### training commands used in paper
-
-python  run.py -l 'MSE_data' -grid_size 3  --angles 100   --learning_rate 0.0001 -i --method 'S2I' --batch_size 4 
-python  run.py -l 'MSE_data' -grid_size 3  --angles 100   --learning_rate 0.0001 -i --method 'P2P' --batch_size 4 
-python  run_doublesplit.py -l 'MSE_data' -grid_size 3  --angles 100  --learning_rate 0.0001 -i --method 'S2I_ds' --batch_size 4 
-
-### inference examples
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Place this file in 2DeteCT/.
+# Usage: bash run_commands [all|train|calibrate|inference]
+# Without an argument, all three stages are executed.
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
-weights_base="$repo_root/outputs_revision/weights_all"
-out_base="$script_dir/predictions_rotation_heldout_sep"
-log_base="$script_dir/logs_rotation_heldout_sep"
-mkdir -p "$out_base" "$log_base"
 cd "$script_dir"
 
+stage="${1:-all}"
+case "$stage" in
+  all|train|calibrate|inference) ;;
+  *) echo "Usage: bash run_commands [all|train|calibrate|inference]" >&2; exit 1 ;;
+esac
+
+weights_base="$repo_root/outputs_revision/weights_paper_2.0_s2i_mode1"
+out_base="$script_dir/predictions_revision"
+log_base="$script_dir/logs_revision"
+sinograms_dir="$script_dir/../../all_sinograms_mode1"
+references_dir="$script_dir/../../all_reconstructions_mode2"
+
+# Prerequisites: use the corrected utils_2detect.py module and Mode-2 exports.
+[[ -f "$script_dir/utils_2detect.py" ]] || { echo "Missing utils_2detect.py (rename the 2DeteCT utils.py file if necessary)." >&2; exit 1; }
+[[ -d "$sinograms_dir" ]] || { echo "Missing sinograms: $sinograms_dir" >&2; exit 1; }
+[[ -d "$references_dir" ]] || { echo "Missing Mode-2 references: $references_dir" >&2; exit 1; }
+
+### training commands used in paper
+if [[ "$stage" == all || "$stage" == train ]]; then
+  # Angular splitting: regular, without/with interpolation; irregular, with interpolation.
+  python run.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 --method S2I --batch_size 4
+  python run.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 -i --method S2I --batch_size 4
+  python run.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 -i -r --method S2I --batch_size 4
+
+  # Lattice splitting: regular, without/with interpolation.
+  python run.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 --method P2P --batch_size 4
+  python run.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 -i --method P2P --batch_size 4
+
+  # Multi-partition splitting: regular, without/with interpolation.
+  python run_doublesplit.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 --method S2I_ds --batch_size 4
+  python run_doublesplit.py -l MSE_data --grid_size 3 --angles 100 --learning_rate 0.0001 -i --method S2I_ds --batch_size 4
+fi
+
+### calibration commands
+# Fit one pooled, checkpoint-specific intensity factor on positions [150:170].
+# Best SSIM uses the A-inf calibration metadata saved during training.
+if [[ "$stage" == all || "$stage" == calibrate ]]; then
+  python calibrate_heldout_sep_2detect.py \
+    --weights-root "$weights_base" \
+    --sinograms-dir "$sinograms_dir" \
+    --references-dir "$references_dir" \
+    --angles 100 \
+    --grid-size 3 \
+    --batch-size 1
+fi
+
+### inference examples
 run_one() {
-  local method="$1" exp="$2"; shift 2
+  local method="$1" exp="$2" selection="$3" checkpoint="$4"
+  shift 4
   local w="$weights_base/$exp"
-  local o="$out_base/$exp"
+  local o="$out_base/$selection/$exp"
   [[ -d "$w" ]] || { echo "Missing weights: $w" >&2; return 1; }
   [[ ! -e "$o" ]] || { echo "Output already exists: $o" >&2; return 1; }
+  mkdir -p "$out_base/$selection" "$log_base/$selection"
   echo "=================================================="
-  echo "RUN $exp | held-out checkpoint-specific SEP calibration"
+  echo "RUN $exp | $selection"
   echo "=================================================="
   python -u "$script_dir/inference.py" \
     --method "$method" \
     --angles 100 \
     --mode mode1 \
     --reference_mode mode2 \
+    --sinograms_dir "$sinograms_dir" \
+    --reconstructions_dir "$references_dir" \
     --weights_dir "$w" \
     --output_dir "$o" \
     --test_start 950 \
     --test_end 1000 \
-    --checkpoint best_heldout_self_supervised_loss.pth \
+    --checkpoint "$checkpoint" \
     --rotation_degrees -3.8 \
+    --batch_size 1 \
+    --perceptual_scale 0.011 \
     "$@" \
-    2>&1 | tee "$log_base/$exp.log"
+    2>&1 | tee "$log_base/$selection/$exp.log"
 }
 
-for method in P2P S2I S2I_ds; do
-  for mask in False True; do
-    for interp in False True; do
-      [[ "$method" == P2P && "$mask" == True ]] && continue
-      [[ "$method" == S2I_ds && "$mask" == True ]] && continue
-      [[ "$method" == S2I && "$mask" == True && "$interp" == False ]] && continue
-      exp="${method}_gridsize_[3]_loss_one_grad_step_MSE_data_lr_0.0001_angles_100_random_mask_${mask}_interpolate_${interp}_intensity_2.0"
-      flags=(--grid_size 3)
-      [[ "$mask" == True ]] && flags+=(--random_mask)
-      [[ "$interp" == True ]] && flags+=(--fill_zeros)
-      run_one "$method" "$exp" "${flags[@]}"
+if [[ "$stage" == all || "$stage" == inference ]]; then
+  for method in P2P S2I S2I_ds; do
+    for mask in False True; do
+      for interp in False True; do
+        [[ "$method" == P2P && "$mask" == True ]] && continue
+        [[ "$method" == S2I_ds && "$mask" == True ]] && continue
+        [[ "$method" == S2I && "$mask" == True && "$interp" == False ]] && continue
+        exp="${method}_gridsize_[3]_loss_one_grad_step_MSE_data_lr_0.0001_angles_100_random_mask_${mask}_interpolate_${interp}_intensity_2.0"
+        flags=(--grid_size 3)
+        [[ "$mask" == True ]] && flags+=(--random_mask)
+        # Despite its name, --fill_zeros enables interpolation.
+        [[ "$interp" == True ]] && flags+=(--fill_zeros)
+
+        # Heldout: all three inference variants from the same checkpoint.
+        run_one "$method" "$exp" Heldout best_heldout_self_supervised_loss.pth "${flags[@]}"
+
+        # Best SSIM: inference-specific checkpoints, shared A-inf calibration.
+        run_one "$method" "$exp" Best_SSIM_D_inf best_p2p_supervised_ssim.pth --inference_types p2p "${flags[@]}"
+        run_one "$method" "$exp" Best_SSIM_A_inf best_s2i_supervised_ssim.pth --inference_types s2i "${flags[@]}"
+        run_one "$method" "$exp" Best_SSIM_P_inf best_ii_supervised_ssim.pth --inference_types ii "${flags[@]}"
+      done
     done
   done
-done
-echo "All seven held-out evaluations completed."
-echo "Results: $out_base"
-
+  echo "All seven configurations evaluated (Heldout and Best SSIM)."
+  echo "Results: $out_base"
+fi
