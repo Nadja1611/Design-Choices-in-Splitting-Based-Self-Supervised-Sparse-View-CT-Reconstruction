@@ -21,7 +21,7 @@ import torch
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 from torch.utils.data import DataLoader, TensorDataset
 
-import utils_2detect as utils
+import utils as utils
 
 DEFAULT_CHECKPOINTS = [
     'best_heldout_self_supervised_loss.pth',

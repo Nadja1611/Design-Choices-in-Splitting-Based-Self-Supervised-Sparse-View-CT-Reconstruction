@@ -16,7 +16,7 @@ import LION.CTtools.ct_utils as ct
 import LION.CTtools.ct_geometry as ctgeo
 from utils import create_noisy_sinograms_poisson, rescale_images, create_circular_mask
 from utils_lodopab import get_images_from_pt
-from inference_lodopab_revision_supervised import compute_metrics
+from inference import compute_metrics
 
 H = 336
 VAL = (400, 584)
