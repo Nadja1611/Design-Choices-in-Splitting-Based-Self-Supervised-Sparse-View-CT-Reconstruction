@@ -21,7 +21,7 @@ sinograms_dir="$script_dir/../../all_sinograms_mode1"
 references_dir="$script_dir/../../all_reconstructions_mode2"
 
 # Prerequisites: use the corrected utils_2detect.py module and Mode-2 exports.
-[[ -f "$script_dir/utils_2detect.py" ]] || { echo "Missing utils_2detect.py (rename the 2DeteCT utils.py file if necessary)." >&2; exit 1; }
+[[ -f "$script_dir/utils.py" ]] || { echo "Missing utils.py (rename the 2DeteCT utils.py file if necessary)." >&2; exit 1; }
 [[ -d "$sinograms_dir" ]] || { echo "Missing sinograms: $sinograms_dir" >&2; exit 1; }
 [[ -d "$references_dir" ]] || { echo "Missing Mode-2 references: $references_dir" >&2; exit 1; }
 
